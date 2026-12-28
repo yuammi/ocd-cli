@@ -109,3 +109,28 @@ fn silent_still_refuses_an_unsafe_plan() {
         .stderr(predicate::str::contains("unsafe plan"));
     assert_eq!(listing(&dir), ["a.txt", "b.txt"]);
 }
+
+#[test]
+fn execution_keeps_piped_stderr_clean() {
+    for (command, file, rules, expected_listing) in [
+        ("mrn", "A.txt", &["s l"][..], &["a.txt"][..]),
+        (
+            "tss",
+            "20240229.jpg",
+            &[][..],
+            &["2024-02-29/", "2024-02-29/20240229.jpg"][..],
+        ),
+    ] {
+        for flags in [&["--silent"][..], &[], &["-v"]] {
+            let dir = tree(&[file]);
+            ocd(&dir)
+                .args([command, "--yes"])
+                .args(flags)
+                .args(rules)
+                .assert()
+                .success()
+                .stderr("");
+            assert_eq!(listing(&dir), expected_listing);
+        }
+    }
+}

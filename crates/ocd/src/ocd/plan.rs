@@ -96,7 +96,19 @@ impl Plan {
     /// Carries out the actions in collection order and stops at the first
     /// failure. Every completed step is recorded in `journal`, also when a
     /// later one fails.
+    #[cfg(test)]
     pub(crate) fn execute(&self, journal: &mut Journal) -> Result<()> {
+        self.execute_with_progress(journal, || {})
+    }
+
+    /// Carries out the actions in collection order, calling `on_step` after
+    /// each completed move, and stops at the first failure. Every completed
+    /// step is recorded in `journal`, also when a later one fails.
+    pub(crate) fn execute_with_progress(
+        &self,
+        journal: &mut Journal,
+        mut on_step: impl FnMut(),
+    ) -> Result<()> {
         for (src, change) in &self.changes {
             if let Some(path) = change.required_directory(src)
                 && create_directory(path)?
@@ -105,6 +117,7 @@ impl Plan {
             }
             move_path(self.use_git, src, &change.destination)?;
             journal.moved(src, &change.destination);
+            on_step();
         }
         Ok(())
     }
@@ -220,5 +233,28 @@ mod tests {
         assert!(error.starts_with("failed to move "), "{error}");
         assert!(error.contains("missing.txt"), "{error}");
         assert!(at("z.txt").exists(), "later actions must not run");
+    }
+
+    #[test]
+    fn execute_with_progress_counts_only_completed_moves() {
+        let root = tempfile::tempdir().unwrap();
+        let at = |name: &str| root.path().join(name);
+        std::fs::write(at("a.txt"), "a").unwrap();
+        std::fs::write(at("b.txt"), "b").unwrap();
+
+        let mut plan = Plan::new();
+        plan.insert(at("a.txt"), at("a_done.txt"), None);
+        plan.insert(at("missing.txt"), at("m_done.txt"), None);
+        plan.insert(at("b.txt"), at("b_done.txt"), None);
+
+        let mut journal = Journal::default();
+        let mut completed = 0usize;
+        let error = plan
+            .execute_with_progress(&mut journal, || completed += 1)
+            .unwrap_err();
+        assert!(error.to_string().contains("missing.txt"));
+        assert_eq!(completed, 1);
+        assert!(at("a_done.txt").exists());
+        assert!(at("b.txt").exists());
     }
 }
